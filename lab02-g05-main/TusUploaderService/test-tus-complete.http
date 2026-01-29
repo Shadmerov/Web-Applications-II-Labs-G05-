@@ -1,0 +1,507 @@
+### TUS Protocol - Complete Test Suite
+### Run these tests in order to verify TUS protocol compliance
+
+@baseUrl = http://localhost:8080
+@uploadsUrl = {{baseUrl}}/uploads
+
+### ============================================
+### 1. TUS PROTOCOL - CAPABILITY DISCOVERY
+### ============================================
+
+### Test 1.1: OPTIONS - Discover Server Capabilities
+OPTIONS {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+
+### Expected:
+### - Status: 200 OK
+### - Headers: Tus-Resumable, Tus-Version, Tus-Extension, Tus-Max-Size
+### - CORS headers: Access-Control-Allow-Methods
+
+###
+
+### ============================================
+### 2. TUS PROTOCOL - CREATE UPLOAD
+### ============================================
+
+### Test 2.1: POST - Create Upload (Small File - 1KB)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 1024
+Upload-Metadata: filename dGVzdC10eHQuaHRtbA==
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("upload_id_small", uploadId);
+            client.log("Created upload ID (small): " + uploadId);
+        }
+    }
+%}
+
+### Expected:
+### - Status: 201 Created
+### - Header: Location: http://localhost:8080/uploads/{uploadId}
+### - Header: Upload-Offset: 0
+### - Verify: Database record created with status PENDING
+
+###
+
+### Test 2.2: POST - Create Upload (Medium File - 100KB)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 102400
+Upload-Metadata: filename bWVkaXVtLWZpbGUucGRm,filetype YXBwbGljYXRpb24vcGRm
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("upload_id_medium", uploadId);
+            client.log("Created upload ID (medium): " + uploadId);
+        }
+    }
+%}
+
+###
+
+### Test 2.3: POST - Create Upload (Large File - 800KB)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 803526
+Upload-Metadata: filename TGFiMDIucGRm,filetype YXBwbGljYXRpb24vcGRm
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("upload_id_large", uploadId);
+            client.log("Created upload ID (large): " + uploadId);
+        }
+    }
+%}
+
+###
+
+### ============================================
+### 3. TUS PROTOCOL - CHECK UPLOAD STATUS
+### ============================================
+
+### Test 3.1: HEAD - Check Initial Status (Small File)
+HEAD {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+
+### Expected:
+### - Status: 200 OK
+### - Header: Upload-Offset: 0
+### - Header: Upload-Length: 1024
+### - Verify: Status in database is PENDING
+
+###
+
+### Test 3.2: HEAD - Check Status (Medium File)
+HEAD {{uploadsUrl}}/{{upload_id_medium}}
+Tus-Resumable: 1.0.0
+
+###
+
+### Test 3.3: HEAD - Check Status (Large File)
+HEAD {{uploadsUrl}}/{{upload_id_large}}
+Tus-Resumable: 1.0.0
+
+###
+
+### ============================================
+### 4. TUS PROTOCOL - UPLOAD CHUNKS
+### ============================================
+
+### Test 4.1: PATCH - Upload First Chunk (Small File - 256 bytes)
+PATCH {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_small_1.bin
+
+> {%
+    if (response.status === 204) {
+        const offset = response.headers.valueOf("Upload-Offset");
+        client.log("Upload-Offset after chunk 1: " + offset);
+        client.assert(offset === "256", "Offset should be 256");
+    }
+%}
+
+### Expected:
+### - Status: 204 No Content
+### - Header: Upload-Offset: 256
+### - Verify: Part stored in MinIO at uploads/{uploadId}/parts/0
+### - Verify: Database updated (totalOffset: 256, partCount: 1, status: UPLOADING)
+
+###
+
+### Test 4.2: HEAD - Check Progress After First Chunk
+HEAD {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+
+> {%
+    const offset = response.headers.valueOf("Upload-Offset");
+    client.log("Current Upload-Offset: " + offset);
+    client.assert(offset === "256", "Offset should be 256");
+%}
+
+###
+
+### Test 4.3: PATCH - Upload Second Chunk (Small File - 256 bytes)
+PATCH {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 256
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_small_2.bin
+
+> {%
+    if (response.status === 204) {
+        const offset = response.headers.valueOf("Upload-Offset");
+        client.log("Upload-Offset after chunk 2: " + offset);
+        client.assert(offset === "512", "Offset should be 512");
+    }
+%}
+
+###
+
+### Test 4.4: PATCH - Upload Third Chunk (Small File - 256 bytes)
+PATCH {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 512
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_small_3.bin
+
+> {%
+    if (response.status === 204) {
+        const offset = response.headers.valueOf("Upload-Offset");
+        client.log("Upload-Offset after chunk 3: " + offset);
+        client.assert(offset === "768", "Offset should be 768");
+    }
+%}
+
+###
+
+### Test 4.5: PATCH - Upload Final Chunk (Small File - 256 bytes) - TRIGGERS MERGE
+PATCH {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 768
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_small_4.bin
+
+> {%
+    if (response.status === 204) {
+        const offset = response.headers.valueOf("Upload-Offset");
+        client.log("Upload-Offset after final chunk: " + offset);
+        client.assert(offset === "1024", "Offset should be 1024 (complete)");
+        client.log("Upload completed! Merge should have been triggered.");
+    }
+%}
+
+### Expected:
+### - Status: 204 No Content
+### - Header: Upload-Offset: 1024 (matches Upload-Length)
+### - Verify: Status changed to COMPLETED in database
+### - Verify: Parts merged into final object in MinIO
+### - Verify: Temporary parts deleted from MinIO
+### - Verify: Final object exists at uploads/{yyyy}/{MM}/{uploadId}/{filename}
+### - Verify: Checksum calculated and stored
+
+###
+
+### Test 4.6: HEAD - Check Completion Status
+HEAD {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+
+> {%
+    const offset = response.headers.valueOf("Upload-Offset");
+    const length = response.headers.valueOf("Upload-Length");
+    client.log("Final Upload-Offset: " + offset);
+    client.log("Upload-Length: " + length);
+    client.assert(offset === length, "Offset should equal length when complete");
+%}
+
+###
+
+### ============================================
+### 5. TUS PROTOCOL - ERROR HANDLING
+### ============================================
+
+### Test 5.1: POST - Missing Tus-Resumable Header
+POST {{uploadsUrl}}
+Upload-Length: 1000
+
+### Expected:
+### - Status: 400 Bad Request
+### - Response: Problem Details (RFC 7807)
+
+###
+
+### Test 5.2: POST - Unsupported TUS Version
+POST {{uploadsUrl}}
+Tus-Resumable: 2.0.0
+Upload-Length: 1000
+
+### Expected:
+### - Status: 412 Precondition Failed
+### - Response: Problem Details
+
+###
+
+### Test 5.3: POST - Upload Too Large
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 200000000
+
+### Expected:
+### - Status: 413 Payload Too Large
+### - Response: Problem Details
+
+###
+
+### Test 5.4: HEAD - Upload Not Found
+HEAD {{uploadsUrl}}/00000000-0000-0000-0000-000000000000
+Tus-Resumable: 1.0.0
+
+### Expected:
+### - Status: 404 Not Found
+### - Response: Problem Details
+
+###
+
+### Test 5.5: PATCH - Invalid Offset (Create a new upload first)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 1000
+Upload-Metadata: filename dGVzdC50eHQ=
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("upload_id_error", uploadId);
+        }
+    }
+%}
+
+###
+
+### Test 5.6: PATCH - Invalid Offset (Offset Mismatch)
+PATCH {{uploadsUrl}}/{{upload_id_error}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 9999
+Content-Type: application/offset+octet-stream
+
+Test data
+
+### Expected:
+### - Status: 409 Conflict
+### - Response: Problem Details with expectedOffset and actualOffset
+
+###
+
+### Test 5.7: PATCH - Invalid Content Type
+PATCH {{uploadsUrl}}/{{upload_id_error}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/json
+
+{"data": "test"}
+
+### Expected:
+### - Status: 400 Bad Request
+### - Response: Problem Details
+
+###
+
+### ============================================
+### 6. TUS PROTOCOL - DELETE UPLOAD
+### ============================================
+
+### Test 6.1: DELETE - Terminate Upload
+DELETE {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+
+### Expected:
+### - Status: 204 No Content
+### - Verify: Upload deleted from database
+### - Verify: All parts deleted from MinIO
+### - Verify: Final object deleted from MinIO (if exists)
+
+###
+
+### Test 6.2: HEAD - Verify Deletion (Should return 404)
+HEAD {{uploadsUrl}}/{{upload_id_small}}
+Tus-Resumable: 1.0.0
+
+### Expected:
+### - Status: 404 Not Found
+
+###
+
+### ============================================
+### 7. COMPLETE WORKFLOW TEST
+### ============================================
+
+### Test 7.1: Complete Upload Workflow
+### Step 1: Create Upload
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 500
+Upload-Metadata: filename d29ya2Zsb3ctdGVzdC50eHQ=
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("workflow_upload_id", uploadId);
+            client.log("Workflow Upload ID: " + uploadId);
+        }
+    }
+%}
+
+###
+
+### Step 2: Check Initial Status
+HEAD {{uploadsUrl}}/{{workflow_upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### Step 3: Upload Chunk 1 (200 bytes)
+PATCH {{uploadsUrl}}/{{workflow_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_workflow_1.bin
+
+###
+
+### Step 4: Check Progress
+HEAD {{uploadsUrl}}/{{workflow_upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### Step 5: Upload Chunk 2 (200 bytes)
+PATCH {{uploadsUrl}}/{{workflow_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 200
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_workflow_2.bin
+
+###
+
+### Step 6: Upload Final Chunk (100 bytes) - Completes Upload
+PATCH {{uploadsUrl}}/{{workflow_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 400
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_workflow_3.bin
+
+###
+
+### Step 7: Verify Completion
+HEAD {{uploadsUrl}}/{{workflow_upload_id}}
+Tus-Resumable: 1.0.0
+
+> {%
+    const offset = response.headers.valueOf("Upload-Offset");
+    const length = response.headers.valueOf("Upload-Length");
+    client.assert(offset === length, "Upload should be complete");
+    client.log("Workflow test completed successfully!");
+%}
+
+###
+
+### Step 8: Clean Up
+DELETE {{uploadsUrl}}/{{workflow_upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### ============================================
+### 8. RESUMABLE UPLOAD TEST
+### ============================================
+
+### Test 8.1: Resume Upload After Interruption
+### Step 1: Create Upload
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 600
+Upload-Metadata: filename cmVzdW1lLXRlc3QudHh0
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("resume_upload_id", uploadId);
+        }
+    }
+%}
+
+###
+
+### Step 2: Upload Chunk 1
+PATCH {{uploadsUrl}}/{{resume_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_resume_1.bin
+
+###
+
+### Step 3: Check Status (Simulate Interruption)
+HEAD {{uploadsUrl}}/{{resume_upload_id}}
+Tus-Resumable: 1.0.0
+
+> {%
+    const offset = response.headers.valueOf("Upload-Offset");
+    client.log("Current offset (before resume): " + offset);
+    client.assert(offset === "300", "Offset should be 300");
+%}
+
+###
+
+### Step 4: Resume Upload from Offset 300
+PATCH {{uploadsUrl}}/{{resume_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 300
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_resume_2.bin
+
+> {%
+    if (response.status === 204) {
+        const offset = response.headers.valueOf("Upload-Offset");
+        client.log("Offset after resume: " + offset);
+        client.assert(offset === "600", "Upload should be complete");
+        client.log("Resume test completed successfully!");
+    }
+%}
+
+###
+
+### Step 5: Clean Up
+DELETE {{uploadsUrl}}/{{resume_upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+

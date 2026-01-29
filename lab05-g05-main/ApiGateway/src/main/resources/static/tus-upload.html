@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TUS Upload Client - Lab 4 (OAuth2)</title>
+    <style>
+        :root{
+            --bg-start: #0f1724;
+            --bg-end: #0b3a57;
+            --muted: #9aa4b2;
+            --accent-start: #6c8ef5;
+            --accent-end: #7c5cff;
+            --success: #28a745;
+            --danger: #e04848;
+            --glass-border: rgba(255,255,255,0.06);
+        }
+
+        *{box-sizing:border-box;margin:0;padding:0}
+        html,body{height:100%}
+
+        body {
+            font-family: Inter, 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, var(--bg-start) 0%, var(--bg-end) 100%);
+            color: #e6eef8;
+            min-height: 100vh;
+            -webkit-font-smoothing:antialiased;
+            padding: 24px;
+        }
+
+        .container{
+            width:calc(100% - 48px);
+            max-width:1400px;
+            min-height:calc(100vh - 48px);
+            margin:0 auto;
+            background: linear-gradient(180deg, rgba(255,255,255,0.03), rgba(255,255,255,0.02));
+            border:1px solid var(--glass-border);
+            border-radius:14px;
+            padding:28px;
+            box-shadow: 0 10px 30px rgba(2,6,23,0.6), inset 0 1px 0 rgba(255,255,255,0.02);
+            display:flex;
+            flex-direction:column;
+            gap:18px;
+        }
+
+        h1{font-size:26px;font-weight:700;color:#fff}
+        .subtitle{color:var(--muted);margin-top:4px;margin-bottom:6px}
+
+        .config-section {
+            background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));
+            padding: 18px;
+            border-radius: 10px;
+            margin-bottom: 18px;
+            border:1px solid rgba(255,255,255,0.03);
+        }
+
+        .config-section h3 {
+            font-size: 16px;
+            color: #fff;
+            margin-bottom: 10px;
+        }
+
+        input[type="text"], input[type="file"], input[type="email"], input[type="number"], .form-group input {
+            width: 100%;
+            padding: 12px 14px;
+            border-radius:8px;
+            background: rgba(0,0,0,0.25);
+            border:1px solid rgba(255,255,255,0.04);
+            color: #e6eef8;
+            font-size:14px;
+        }
+
+        select {
+            width: 100%;
+            padding: 12px 14px;
+            border-radius:8px;
+            background: #ffffff;
+            border:1px solid rgba(0,0,0,0.08);
+            color: #000000;
+            font-size:14px;
+        }
+
+        button{background:linear-gradient(90deg,var(--accent-start),var(--accent-end));color:white;border:none;padding:12px 20px;border-radius:10px;font-size:15px;font-weight:700;cursor:pointer;transition:all .18s;width:100%}
+        button:hover:not(:disabled){transform:translateY(-3px);box-shadow:0 12px 30px rgba(31,41,55,0.24)}
+        button:disabled{opacity:.5;cursor:not-allowed}
+
+        .btn-secondary{background:transparent;color:var(--muted);border:1px solid rgba(255,255,255,0.1);padding:10px 14px;border-radius:8px}
+        .btn-small{width:auto;padding:10px 14px}
+
+        .user-form{display:none;margin-top:15px;padding:15px;background:rgba(255,255,255,0.02);border-radius:8px;border:1px solid rgba(255,255,255,0.05)}
+        .user-form.active{display:block}
+        
+        .form-group{margin-bottom:12px}
+        .form-group label{display:block;margin-bottom:5px;font-size:13px;font-weight:600;color:#fff}
+        
+        .selected-user{padding:12px;background:linear-gradient(90deg, rgba(40,167,69,0.1), rgba(124,92,255,0.05));border-radius:8px;font-size:13px;color:#dff4e1;margin-top:10px;border:1px solid rgba(255,255,255,0.1);display:none}
+        .selected-user strong{display:block;margin-bottom:6px;color:#fff}
+
+        .progress-container{margin:18px 0;display:none}
+        .progress-bar-wrapper{background:rgba(255,255,255,0.04);border-radius:10px;height:26px;overflow:hidden;margin-bottom:10px}
+        .progress-bar{height:100%;background:linear-gradient(90deg,var(--accent-start),var(--accent-end));width:0;transition:width .25s;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:12px}
+
+        .log-container{margin-top:18px;background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01));border-radius:10px;padding:14px;max-height:300px;overflow-y:auto;border:1px solid rgba(255,255,255,0.03)}
+        .log-container h3{font-size:16px;color:#fff;margin-bottom:10px}
+
+        .log-entry{padding:8px;margin:5px 0;border-radius:4px;font-size:12px;font-family:'Courier New',monospace}
+        .log-success{background:rgba(40,167,69,0.2);color:#6bda81}
+        .log-error{background:rgba(224,72,72,0.2);color:#ff6b6b}
+        .log-info{background:rgba(108,142,245,0.15);color:#a7c3ff}
+
+        .file-info{background:linear-gradient(90deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));padding:12px;border-radius:8px;margin-top:12px;font-size:13px;color:#ffffff;display:none;border:1px solid rgba(255,255,255,0.03)}
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚀 TUS Upload Client</h1>
+        <p class="subtitle">Lab 4: OAuth2-protected file upload via API Gateway</p>
+
+        <div class="config-section">
+            <h3>Upload Configuration</h3>
+            <p style="font-size:13px;color:var(--muted);margin-bottom:10px">
+                Uploads are routed through the API Gateway with OAuth2 authentication.
+            </p>
+            <input type="text" id="serverUrl" value="/api/uploads" readonly style="opacity:0.7">
+        </div>
+
+        <div class="config-section" style="display:none">
+            <h3>File Owner (User)</h3>
+            <div style="display:flex;gap:10px;margin-bottom:15px">
+                <select id="userSelect" style="flex:1">
+                    <option value="">-- Select or create a user --</option>
+                </select>
+                <button class="btn-secondary btn-small" onclick="loadUsers()">Refresh</button>
+                <button class="btn-secondary btn-small" onclick="toggleUserForm()">Create New</button>
+            </div>
+            <div id="selectedUser" class="selected-user"></div>
+            <div id="userForm" class="user-form">
+                <h4 style="margin-bottom:15px;font-size:14px;color:#fff">Create New User</h4>
+                <div class="form-group">
+                    <label>Full Name *</label>
+                    <input type="text" id="userFullName" required>
+                </div>
+                <div class="form-group">
+                    <label>Email *</label>
+                    <input type="email" id="userEmail" required>
+                </div>
+                <div class="form-group">
+                    <label>Organization *</label>
+                    <input type="text" id="userOrganization" required>
+                </div>
+                <div class="form-group">
+                    <label>Role *</label>
+                    <select id="userRole" required>
+                        <option value="STAFF">STAFF</option>
+                        <option value="MANAGER">MANAGER</option>
+                        <option value="ADMIN">ADMIN</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Department</label>
+                    <input type="text" id="userDepartment">
+                </div>
+                <div style="display:flex;gap:10px">
+                    <button class="btn-small" onclick="createUser()">Create User</button>
+                    <button class="btn-secondary btn-small" onclick="toggleUserForm()">Cancel</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="config-section">
+            <h3>Upload File</h3>
+            <div style="margin-bottom:15px">
+                <input type="file" id="fileInput" accept="*/*">
+            </div>
+            <button id="uploadBtn" onclick="startUpload()">Upload File</button>
+        </div>
+
+        <div class="file-info" id="fileInfo"></div>
+
+        <div class="progress-container" id="progressContainer">
+            <div class="progress-bar-wrapper">
+                <div class="progress-bar" id="progressBar">0%</div>
+            </div>
+        </div>
+
+        <div class="log-container">
+            <h3>Upload Log</h3>
+            <div id="logOutput"></div>
+        </div>
+    </div>
+
+    <script>
+        let uploadId = null;
+        let currentOffset = 0;
+        let file = null;
+        let chunkSize = 256 * 1024;
+        let startTime = null;
+        let selectedUserId = null;
+        let users = [];
+
+        function getCsrfToken() {
+            const value = `; ${document.cookie}`;
+            const parts = value.split(`; XSRF-TOKEN=`);
+            return parts.length === 2 ? parts.pop().split(';').shift() : null;
+        }
+
+        function log(message, type = 'info') {
+            const logOutput = document.getElementById('logOutput');
+            const entry = document.createElement('div');
+            entry.className = `log-entry log-${type}`;
+            const timestamp = new Date().toLocaleTimeString();
+            entry.textContent = `[${timestamp}] ${message}`;
+            logOutput.appendChild(entry);
+            logOutput.scrollTop = logOutput.scrollHeight;
+        }
+
+        function formatBytes(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB', 'GB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+        }
+
+        function updateProgress(uploaded, total) {
+            const percentage = Math.round((uploaded / total) * 100);
+            document.getElementById('progressBar').style.width = percentage + '%';
+            document.getElementById('progressBar').textContent = percentage + '%';
+        }
+
+        async function loadUsers() {
+            try {
+                log('Loading users...', 'info');
+                const response = await fetch('/api/users');
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                
+                const data = await response.json();
+                users = data.content || [];
+                
+                const userSelect = document.getElementById('userSelect');
+                userSelect.innerHTML = '<option value="">-- Select or create a user --</option>';
+                
+                users.forEach(user => {
+                    const option = document.createElement('option');
+                    option.value = user.id;
+                    option.textContent = `${user.fullName} (${user.email}) - ${user.role}`;
+                    userSelect.appendChild(option);
+                });
+                
+                if (selectedUserId) {
+                    userSelect.value = selectedUserId;
+                    updateSelectedUserDisplay();
+                }
+                
+                log(`Loaded ${users.length} users`, 'success');
+            } catch (error) {
+                log(`Failed to load users: ${error.message}`, 'error');
+            }
+        }
+
+        function toggleUserForm() {
+            document.getElementById('userForm').classList.toggle('active');
+        }
+
+        async function createUser() {
+            const fullName = document.getElementById('userFullName').value.trim();
+            const email = document.getElementById('userEmail').value.trim();
+            const organization = document.getElementById('userOrganization').value.trim();
+            const role = document.getElementById('userRole').value;
+            const department = document.getElementById('userDepartment').value.trim() || null;
+
+            if (!fullName || !email || !organization) {
+                log('Please fill in all required fields', 'error');
+                return;
+            }
+
+            try {
+                log('Creating user...', 'info');
+                const response = await fetch('/api/users', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify({fullName, email, organization, role, department})
+                });
+
+                if (!response.ok) {
+                    const errorData = await response.json().catch(() => ({detail: response.statusText}));
+                    throw new Error(errorData.detail || `HTTP ${response.status}`);
+                }
+
+                const user = await response.json();
+                log(`User created: ${user.fullName} (${user.id})`, 'success');
+                
+                document.getElementById('userFullName').value = '';
+                document.getElementById('userEmail').value = '';
+                document.getElementById('userOrganization').value = '';
+                document.getElementById('userDepartment').value = '';
+                toggleUserForm();
+                
+                await loadUsers();
+                selectUser(user.id);
+            } catch (error) {
+                log(`Failed to create user: ${error.message}`, 'error');
+            }
+        }
+
+        function selectUser(userId) {
+            selectedUserId = userId;
+            document.getElementById('userSelect').value = userId;
+            updateSelectedUserDisplay();
+        }
+
+        function updateSelectedUserDisplay() {
+            const selectedUserDiv = document.getElementById('selectedUser');
+            if (selectedUserId) {
+                const user = users.find(u => u.id === selectedUserId);
+                if (user) {
+                    selectedUserDiv.style.display = 'block';
+                    selectedUserDiv.innerHTML = `
+                        <strong>Selected Owner:</strong>
+                        <div>Name: ${user.fullName}</div>
+                        <div>Email: ${user.email}</div>
+                        <div>Role: ${user.role}</div>
+                    `;
+                } else {
+                    selectedUserDiv.style.display = 'none';
+                }
+            } else {
+                selectedUserDiv.style.display = 'none';
+            }
+        }
+
+        async function startUpload() {
+            const fileInput = document.getElementById('fileInput');
+            const serverUrl = document.getElementById('serverUrl').value;
+            const uploadBtn = document.getElementById('uploadBtn');
+
+            if (!fileInput.files.length) {
+                log('Please select a file first', 'error');
+                return;
+            }
+
+            if (!selectedUserId) {
+                // log('Please select or create a user first', 'error');
+                // return;
+                log('No user selected, using authenticated user as owner', 'info');
+            }
+
+            const csrfToken = getCsrfToken();
+            if (!csrfToken) {
+                log('CSRF token not found. Please reload the page.', 'error');
+                return;
+            }
+
+            file = fileInput.files[0];
+            uploadBtn.disabled = true;
+            document.getElementById('progressContainer').style.display = 'block';
+
+            const fileInfo = document.getElementById('fileInfo');
+            fileInfo.style.display = 'block';
+            fileInfo.innerHTML = `
+                <div><strong>File:</strong> ${file.name}</div>
+                <div><strong>Size:</strong> ${formatBytes(file.size)}</div>
+                <div><strong>Type:</strong> ${file.type || 'unknown'}</div>
+            `;
+
+            log(`Starting upload: ${file.name} (${formatBytes(file.size)})`, 'info');
+
+            try {
+                await createUpload(serverUrl, file, csrfToken);
+                startTime = Date.now();
+                await uploadChunks(serverUrl, file, csrfToken);
+                log('✅ Upload completed successfully!', 'success');
+                uploadBtn.disabled = false;
+            } catch (error) {
+                log(`❌ Upload failed: ${error.message}`, 'error');
+                uploadBtn.disabled = false;
+            }
+        }
+
+        async function createUpload(serverUrl, file, csrfToken) {
+            log('Creating upload session...', 'info');
+
+            const filenameEncoded = btoa(file.name);
+            // const ownerIdEncoded = btoa(selectedUserId);
+            // const metadata = `filename ${filenameEncoded},ownerId ${ownerIdEncoded}`;
+            
+            let metadata = `filename ${filenameEncoded}`;
+            if (selectedUserId) {
+                const ownerIdEncoded = btoa(selectedUserId);
+                metadata += `,ownerId ${ownerIdEncoded}`;
+            }
+            
+            const response = await fetch(serverUrl, {
+                method: 'POST',
+                headers: {
+                    'Tus-Resumable': '1.0.0',
+                    'Upload-Length': file.size.toString(),
+                    'Upload-Metadata': metadata,
+                    'X-XSRF-TOKEN': csrfToken
+                }
+            });
+
+            if (!response.ok) {
+                const text = await response.text().catch(() => response.statusText);
+                throw new Error(`Failed to create upload: ${response.status} - ${text}`);
+            }
+
+            const location = response.headers.get('Location');
+            if (!location) throw new Error('No Location header in response');
+
+            uploadId = location.split('/').pop();
+            currentOffset = 0;
+
+            log(`Upload session created: ${uploadId}`, 'success');
+        }
+
+        async function uploadChunks(serverUrl, file, csrfToken) {
+            const totalChunks = Math.ceil(file.size / chunkSize);
+            log(`Uploading ${totalChunks} chunk(s) of ${formatBytes(chunkSize)}`, 'info');
+
+            while (currentOffset < file.size) {
+                const chunk = file.slice(currentOffset, currentOffset + chunkSize);
+                const chunkData = await chunk.arrayBuffer();
+
+                const response = await fetch(`${serverUrl}/${uploadId}`, {
+                    method: 'PATCH',
+                    headers: {
+                        'Tus-Resumable': '1.0.0',
+                        'Upload-Offset': currentOffset.toString(),
+                        'Content-Type': 'application/offset+octet-stream',
+                        'X-XSRF-TOKEN': csrfToken
+                    },
+                    body: chunkData
+                });
+
+                if (!response.ok) {
+                    const text = await response.text().catch(() => response.statusText);
+                    throw new Error(`Failed to upload chunk: ${response.status} - ${text}`);
+                }
+
+                const newOffset = parseInt(response.headers.get('Upload-Offset'));
+                currentOffset = newOffset;
+
+                updateProgress(currentOffset, file.size);
+                log(`Progress: ${formatBytes(currentOffset)} / ${formatBytes(file.size)}`, 'info');
+            }
+        }
+
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            if (e.target.files.length > 0) {
+                log(`File selected: ${e.target.files[0].name}`, 'info');
+            }
+        });
+
+        document.getElementById('userSelect').addEventListener('change', function(e) {
+            selectUser(e.target.value || null);
+        });
+
+        loadUsers();
+        log('TUS Upload Client ready!', 'success');
+        log('Select a user and file to begin', 'info');
+    </script>
+</body>
+</html>

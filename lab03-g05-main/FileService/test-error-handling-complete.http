@@ -1,0 +1,945 @@
+### ERROR HANDLING & EDGE CASES - Complete Test Suite
+### This file tests all error scenarios and edge cases
+
+@baseUrl = http://localhost:8080
+@uploadsUrl = {{baseUrl}}/uploads
+@apiBase = {{baseUrl}}/api/v1/files
+
+### ============================================
+### 1. TUS PROTOCOL - ERROR HANDLING TESTS
+### ============================================
+
+### Test 1.1: POST - Missing Tus-Resumable Header
+POST {{uploadsUrl}}
+Upload-Length: 1000
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details (RFC 7807)
+# - Fields: title, status, detail
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for missing Tus-Resumable header");
+    if (response.body) {
+        const problem = response.body;
+        client.assert(problem.title !== null && problem.title !== undefined, "Problem Details should include title");
+        client.assert(problem.status === 400, "Problem Details status should be 400");
+        client.assert(problem.detail !== null && problem.detail !== undefined, "Problem Details should include detail");
+        client.log("Problem Details format verified ✓");
+    }
+%}
+
+
+### Test 1.2: POST - Unsupported TUS Version
+POST {{uploadsUrl}}
+Tus-Resumable: 2.0.0
+Upload-Length: 1000
+
+# Expected:
+# - Status: 412 Precondition Failed
+# - Header: Tus-Version: 1.0.0
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 412, "Should return 412 for unsupported version");
+    const tusVersion = response.headers.valueOf("Tus-Version");
+    client.assert(tusVersion === "1.0.0", "Should include Tus-Version header");
+    if (response.body) {
+        const problem = response.body;
+        client.assert(problem.title === "Unsupported Version", "Problem title should be 'Unsupported Version'");
+        client.assert(problem.status === 412, "Problem status should be 412");
+        client.log("Unsupported version error handled correctly ✓");
+    }
+%}
+
+
+### Test 1.3: POST - Missing Upload-Length Header
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for missing Upload-Length");
+    if (response.body) {
+        client.assert(response.body.title === "Missing Header", "Problem title should indicate missing header");
+        client.log("Missing header error handled correctly ✓");
+    }
+%}
+
+
+### Test 1.4: POST - Invalid Upload-Length Format (Non-numeric)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: invalid
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for invalid Upload-Length format");
+    client.log("Invalid Upload-Length format error handled correctly ✓");
+%}
+
+
+### Test 1.5: POST - Upload Too Large
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 200000000
+
+# Expected:
+# - Status: 413 Payload Too Large
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 413, "Should return 413 for upload too large");
+    if (response.body) {
+        client.assert(response.body.title === "Upload Too Large", "Problem title should indicate upload too large");
+        client.log("Upload size limit enforced correctly ✓");
+    }
+%}
+
+
+### Test 1.6: POST - Zero-byte File (Edge Case)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 0
+Upload-Metadata: filename emVyb2J5dGUudHh0
+
+# Expected:
+# - Status: 201 Created (zero-byte files are valid)
+# - Header: Location, Upload-Offset: 0
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("zero_byte_upload_id", uploadId);
+            client.log("Zero-byte upload created: " + uploadId);
+            const offset = response.headers.valueOf("Upload-Offset");
+            client.assert(offset === "0", "Upload-Offset should be 0");
+        }
+    }
+%}
+
+
+### Test 1.7: HEAD - Upload Not Found (Invalid UUID)
+HEAD {{uploadsUrl}}/00000000-0000-0000-0000-000000000000
+Tus-Resumable: 1.0.0
+
+# Expected:
+# - Status: 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent upload");
+    if (response.body) {
+        client.assert(response.body.title === "Upload Not Found", "Problem title should indicate upload not found");
+        client.log("Upload not found error handled correctly ✓");
+    }
+%}
+
+
+### Test 1.8: HEAD - Invalid UUID Format
+HEAD {{uploadsUrl}}/invalid-uuid-format
+Tus-Resumable: 1.0.0
+
+# Expected:
+# - Status: 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for invalid UUID format");
+    client.log("Invalid UUID format error handled correctly ✓");
+%}
+
+
+### Test 1.9: PATCH - Missing Tus-Resumable Header
+### First create an upload for testing
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 1000
+Upload-Metadata: filename dGVzdC50eHQ=
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("error_test_upload_id", uploadId);
+        }
+    }
+%}
+
+
+### Test PATCH without Tus-Resumable
+PATCH {{uploadsUrl}}/{{error_test_upload_id}}
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+Test data
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for missing Tus-Resumable header");
+    client.log("Missing Tus-Resumable in PATCH handled correctly ✓");
+%}
+
+
+### Test 1.10: PATCH - Missing Upload-Offset Header
+PATCH {{uploadsUrl}}/{{error_test_upload_id}}
+Tus-Resumable: 1.0.0
+Content-Type: application/offset+octet-stream
+
+Test data
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for missing Upload-Offset");
+    if (response.body) {
+        client.assert(response.body.title === "Missing Header", "Problem title should indicate missing header");
+        client.log("Missing Upload-Offset error handled correctly ✓");
+    }
+%}
+
+
+### Test 1.11: PATCH - Invalid Upload-Offset Format (Non-numeric)
+PATCH {{uploadsUrl}}/{{error_test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: invalid
+Content-Type: application/offset+octet-stream
+
+Test data
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for invalid Upload-Offset format");
+    client.log("Invalid Upload-Offset format error handled correctly ✓");
+%}
+
+
+### Test 1.12: PATCH - Invalid Content-Type
+PATCH {{uploadsUrl}}/{{error_test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/json
+
+{"data": "test"}
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for invalid Content-Type");
+    if (response.body) {
+        client.assert(response.body.title === "Invalid Content Type", "Problem title should indicate invalid content type");
+        client.log("Invalid Content-Type error handled correctly ✓");
+    }
+%}
+
+
+### Test 1.13: PATCH - Empty Request Body
+PATCH {{uploadsUrl}}/{{error_test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for empty request body");
+    client.log("Empty request body error handled correctly ✓");
+%}
+
+
+### Test 1.14: PATCH - Offset Mismatch (Create new upload first)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 1000
+Upload-Metadata: filename b2Zmc2V0LXRlc3QudHh0
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("offset_test_upload_id", uploadId);
+        }
+    }
+%}
+
+
+### Upload first chunk correctly
+PATCH {{uploadsUrl}}/{{offset_test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+
+
+### Try to upload with wrong offset
+PATCH {{uploadsUrl}}/{{offset_test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 9999
+Content-Type: application/offset+octet-stream
+
+Test data
+
+# Expected:
+# - Status: 409 Conflict
+# - Response: Problem Details with expectedOffset and actualOffset properties
+
+> {%
+    client.assert(response.status === 409, "Should return 409 for offset mismatch");
+    if (response.body) {
+        client.assert(response.body.title === "Offset Mismatch", "Problem title should indicate offset mismatch");
+        client.assert(response.body.expectedOffset !== null, "Problem should include expectedOffset");
+        client.assert(response.body.actualOffset !== null, "Problem should include actualOffset");
+        client.log("Offset mismatch error handled correctly ✓");
+        client.log("Expected offset: " + response.body.expectedOffset);
+        client.log("Actual offset: " + response.body.actualOffset);
+    }
+%}
+
+
+### Test 1.15: PATCH - Upload to Completed Upload (UploadCompleteException)
+### First complete an upload
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 100
+Upload-Metadata: filename Y29tcGxldGUtdGVzdC50eHQ=
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("complete_test_upload_id", uploadId);
+        }
+    }
+%}
+
+
+### Complete the upload
+PATCH {{uploadsUrl}}/{{complete_test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+
+> {%
+    if (response.status === 204) {
+        const offset = response.headers.valueOf("Upload-Offset");
+        client.log("Upload completed, offset: " + offset);
+    }
+%}
+
+
+### Try to upload to completed upload
+PATCH {{uploadsUrl}}/{{complete_test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 100
+Content-Type: application/offset+octet-stream
+
+Extra data
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details indicating upload is complete
+
+> {%
+    // Note: This depends on implementation - some servers allow this, others don't
+    // If the upload is complete, trying to add more data should fail
+    if (response.status === 400) {
+        if (response.body) {
+            client.assert(response.body.title === "Upload Complete", "Problem title should indicate upload is complete");
+            client.log("Upload complete error handled correctly ✓");
+        }
+    } else {
+        client.log("Note: Server may allow appending to completed upload (implementation dependent)");
+    }
+%}
+
+
+### Test 1.16: HEAD/PATCH - Upload Terminated (Access Deleted Upload)
+### Create and delete an upload
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 1000
+Upload-Metadata: filename dGVybWluYXRlZC50eHQ=
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("terminated_upload_id", uploadId);
+        }
+    }
+%}
+
+
+### Delete the upload
+DELETE {{uploadsUrl}}/{{terminated_upload_id}}
+Tus-Resumable: 1.0.0
+
+> {%
+    client.assert(response.status === 204, "Upload should be deleted successfully");
+%}
+
+
+### Try to HEAD a deleted upload
+HEAD {{uploadsUrl}}/{{terminated_upload_id}}
+Tus-Resumable: 1.0.0
+
+# Expected:
+# - Status: 404 Not Found or 410 Gone
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404 || response.status === 410, "Should return 404 or 410 for deleted upload");
+    if (response.status === 410 && response.body) {
+        client.assert(response.body.title === "Upload Terminated", "Problem title should indicate upload terminated");
+        client.log("Upload terminated error handled correctly ✓");
+    } else if (response.status === 404) {
+        client.log("Deleted upload returns 404 (hard delete) ✓");
+    }
+%}
+
+
+### Try to PATCH a deleted upload
+PATCH {{uploadsUrl}}/{{terminated_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+Test data
+
+# Expected:
+# - Status: 404 Not Found or 410 Gone
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404 || response.status === 410, "Should return 404 or 410 for deleted upload");
+    client.log("PATCH to deleted upload error handled correctly ✓");
+%}
+
+
+### Test 1.17: DELETE - Invalid UUID Format
+DELETE {{uploadsUrl}}/invalid-uuid-format
+Tus-Resumable: 1.0.0
+
+# Expected:
+# - Status: 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for invalid UUID format");
+    client.log("Invalid UUID in DELETE handled correctly ✓");
+%}
+
+
+### Test 1.18: DELETE - Upload Not Found
+DELETE {{uploadsUrl}}/00000000-0000-0000-0000-000000000000
+Tus-Resumable: 1.0.0
+
+# Expected:
+# - Status: 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent upload");
+    client.log("DELETE non-existent upload error handled correctly ✓");
+%}
+
+
+### Clean up test uploads
+DELETE {{uploadsUrl}}/{{error_test_upload_id}}
+Tus-Resumable: 1.0.0
+
+
+DELETE {{uploadsUrl}}/{{offset_test_upload_id}}
+Tus-Resumable: 1.0.0
+
+
+DELETE {{uploadsUrl}}/{{complete_test_upload_id}}
+Tus-Resumable: 1.0.0
+
+
+### ============================================
+### 2. CRUD API - ERROR HANDLING TESTS
+### ============================================
+
+### Test 2.1: GET - File Not Found (Invalid UUID)
+GET {{apiBase}}/00000000-0000-0000-0000-000000000000
+Accept: application/json
+
+# Expected:
+# - Status: 404 Not Found
+# - Response: Problem Details (RFC 7807)
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent file");
+    if (response.body) {
+        client.assert(response.body.title !== null, "Problem Details should include title");
+        client.assert(response.body.status === 404, "Problem Details status should be 404");
+        client.assert(response.body.detail !== null, "Problem Details should include detail");
+        client.log("File not found error handled correctly ✓");
+    }
+%}
+
+
+### Test 2.2: GET - Invalid UUID Format
+GET {{apiBase}}/invalid-uuid-format
+Accept: application/json
+
+# Expected:
+# - Status: 400 Bad Request or 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400 || response.status === 404, "Should return 400 or 404 for invalid UUID");
+    client.log("Invalid UUID format in GET handled correctly ✓");
+%}
+
+
+### Test 2.3: PATCH - File Not Found
+PATCH {{apiBase}}/00000000-0000-0000-0000-000000000000
+Content-Type: application/json
+
+{
+  "filename": "test.txt"
+}
+
+# Expected:
+# - Status: 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent file");
+    client.log("PATCH non-existent file error handled correctly ✓");
+%}
+
+
+### Test 2.4: PATCH - Invalid UUID Format
+PATCH {{apiBase}}/invalid-uuid-format
+Content-Type: application/json
+
+{
+  "filename": "test.txt"
+}
+
+# Expected:
+# - Status: 400 Bad Request or 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400 || response.status === 404, "Should return 400 or 404 for invalid UUID");
+    client.log("Invalid UUID in PATCH handled correctly ✓");
+%}
+
+
+### Test 2.5: PATCH - Empty Request Body (No Updates)
+### First create a file to update
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 100
+Upload-Metadata: filename dXBkYXRlLXRlc3QudHh0
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("update_test_file_id", uploadId);
+        }
+    }
+%}
+
+
+### Complete the upload
+PATCH {{uploadsUrl}}/{{update_test_file_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+UUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUUU
+
+
+### Wait for merge to complete, then try empty update
+PATCH {{apiBase}}/{{update_test_file_id}}
+Content-Type: application/json
+
+{}
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details or empty body
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for empty update body");
+    client.log("Empty update body error handled correctly ✓");
+%}
+
+
+### Test 2.6: PATCH - Invalid JSON
+PATCH {{apiBase}}/{{update_test_file_id}}
+Content-Type: application/json
+
+{
+  "filename": "test.txt"
+  "contentType": "text/plain"
+}
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details or error message
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for invalid JSON");
+    client.log("Invalid JSON error handled correctly ✓");
+%}
+
+
+### Test 2.7: DELETE - File Not Found
+DELETE {{apiBase}}/00000000-0000-0000-0000-000000000000
+Accept: application/json
+
+# Expected:
+# - Status: 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent file");
+    client.log("DELETE non-existent file error handled correctly ✓");
+%}
+
+
+### Test 2.8: DELETE - Invalid UUID Format
+DELETE {{apiBase}}/invalid-uuid-format
+Accept: application/json
+
+# Expected:
+# - Status: 400 Bad Request or 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 400 || response.status === 404, "Should return 400 or 404 for invalid UUID");
+    client.log("Invalid UUID in DELETE handled correctly ✓");
+%}
+
+
+### Test 2.9: GET - Download Incomplete File
+### Create an incomplete upload
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 1000
+Upload-Metadata: filename aW5jb21wbGV0ZS50eHQ=
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("incomplete_download_id", uploadId);
+        }
+    }
+%}
+
+
+### Upload only partial data
+PATCH {{uploadsUrl}}/{{incomplete_download_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
+
+
+### Try to download incomplete file
+GET {{apiBase}}/{{incomplete_download_id}}/download
+Accept: application/octet-stream
+
+# Expected:
+# - Status: 400 Bad Request
+# - Response: Problem Details indicating upload not complete
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for incomplete upload");
+    client.log("Download incomplete file error handled correctly ✓");
+%}
+
+
+### Clean up
+DELETE {{uploadsUrl}}/{{incomplete_download_id}}
+Tus-Resumable: 1.0.0
+
+
+DELETE {{apiBase}}/{{update_test_file_id}}
+Accept: application/json
+
+
+### Test 2.10: GET - Download File Not Found
+GET {{apiBase}}/00000000-0000-0000-0000-000000000000/download
+Accept: application/octet-stream
+
+# Expected:
+# - Status: 404 Not Found
+# - Response: Problem Details
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent file");
+    client.log("Download non-existent file error handled correctly ✓");
+%}
+
+
+### Test 2.11: GET - List Files with Invalid Page Parameter (Negative)
+GET {{apiBase}}?page=-1&size=10
+Accept: application/json
+
+# Expected:
+# - Status: 400 Bad Request (or 200 with default page=0)
+# - Response: Problem Details or valid response with page=0
+
+> {%
+    // Implementation may handle this differently
+    if (response.status === 400) {
+        client.log("Invalid page parameter rejected correctly ✓");
+    } else if (response.status === 200) {
+        const body = response.body;
+        client.assert(body.page >= 0, "Page should be non-negative");
+        client.log("Invalid page parameter handled gracefully (defaulted to 0) ✓");
+    }
+%}
+
+
+### Test 2.12: GET - List Files with Invalid Size Parameter (Zero or Negative)
+GET {{apiBase}}?page=0&size=0
+Accept: application/json
+
+# Expected:
+# - Status: 400 Bad Request (or 200 with default size)
+# - Response: Problem Details or valid response
+
+> {%
+    if (response.status === 400) {
+        client.log("Invalid size parameter rejected correctly ✓");
+    } else if (response.status === 200) {
+        const body = response.body;
+        client.assert(body.size > 0, "Size should be positive");
+        client.log("Invalid size parameter handled gracefully ✓");
+    }
+%}
+
+
+### Test 2.13: GET - List Files with Invalid Sort Parameter
+GET {{apiBase}}?sort=invalidField,desc
+Accept: application/json
+
+# Expected:
+# - Status: 200 OK (may ignore invalid sort) or 400 Bad Request
+# - Response: Valid list or Problem Details
+
+> {%
+    if (response.status === 200) {
+        client.log("Invalid sort parameter handled gracefully (ignored or defaulted) ✓");
+    } else if (response.status === 400) {
+        client.log("Invalid sort parameter rejected correctly ✓");
+    }
+%}
+
+
+### Test 2.14: GET - List Files with Invalid Status Filter
+GET {{apiBase}}?status=INVALID_STATUS
+Accept: application/json
+
+# Expected:
+# - Status: 400 Bad Request (or 200 with empty results)
+# - Response: Problem Details or valid empty list
+
+> {%
+    if (response.status === 400) {
+        client.log("Invalid status filter rejected correctly ✓");
+    } else if (response.status === 200) {
+        const body = response.body;
+        client.assert(body.totalElements === 0 || body.content.length === 0, "Should return empty results for invalid status");
+        client.log("Invalid status filter handled gracefully ✓");
+    }
+%}
+
+
+### ============================================
+### 3. PROBLEM DETAILS FORMAT VALIDATION
+### ============================================
+
+### Test 3.1: Verify Problem Details Structure (TUS Error)
+POST {{uploadsUrl}}
+Upload-Length: 1000
+
+> {%
+    if (response.status >= 400 && response.body) {
+        const problem = response.body;
+        
+        // RFC 7807 Problem Details required fields
+        const hasType = problem.type !== undefined;
+        const hasTitle = problem.title !== undefined && problem.title !== null;
+        const hasStatus = problem.status !== undefined && problem.status !== null;
+        const hasDetail = problem.detail !== undefined && problem.detail !== null;
+        
+        client.assert(hasTitle, "Problem Details must include 'title' field");
+        client.assert(hasStatus, "Problem Details must include 'status' field");
+        client.assert(hasDetail, "Problem Details must include 'detail' field");
+        
+        client.log("Problem Details structure validated ✓");
+        client.log("Title: " + problem.title);
+        client.log("Status: " + problem.status);
+        client.log("Detail: " + problem.detail);
+        
+        if (problem.type) {
+            client.log("Type: " + problem.type);
+        }
+        
+        // Check for extension fields (if any)
+        if (problem.expectedOffset !== undefined) {
+            client.log("Extension field 'expectedOffset': " + problem.expectedOffset);
+        }
+        if (problem.actualOffset !== undefined) {
+            client.log("Extension field 'actualOffset': " + problem.actualOffset);
+        }
+    }
+%}
+
+
+### Test 3.2: Verify Problem Details Structure (CRUD Error)
+GET {{apiBase}}/00000000-0000-0000-0000-000000000000
+Accept: application/json
+
+> {%
+    if (response.status === 404 && response.body) {
+        const problem = response.body;
+        
+        client.assert(problem.title !== undefined, "Problem Details must include 'title'");
+        client.assert(problem.status === 404, "Problem status should match HTTP status");
+        client.assert(problem.detail !== undefined, "Problem Details must include 'detail'");
+        
+        client.log("CRUD Problem Details structure validated ✓");
+        client.log("Title: " + problem.title);
+        client.log("Status: " + problem.status);
+        client.log("Detail: " + problem.detail);
+    }
+%}
+
+
+### ============================================
+### 4. EDGE CASES & BOUNDARY TESTS
+### ============================================
+
+### Test 4.1: Very Large Upload-Length (Near Max)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 104857599
+Upload-Metadata: filename bGFyZ2UtZmlsZS5iaW4=
+
+# Expected:
+# - Status: 201 Created (if within limit) or 413 Payload Too Large (if exceeds)
+# - Note: Depends on tus.max-upload-size configuration
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("large_upload_id", uploadId);
+            client.log("Large upload created: " + uploadId);
+        }
+    } else if (response.status === 413) {
+        client.log("Upload size limit enforced correctly ✓");
+    }
+%}
+
+
+### Test 4.2: Upload with Very Long Filename (Metadata)
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 100
+Upload-Metadata: filename dGhpc2lzYXZlcnlsb25nZmlsZW5hbWV0aGF0ZXhjZWVkc3RoZW5vcm1hbGxpbWl0b2ZmaWxlbmFtZWxlbmd0aGJ1dHNob3VsZGJlYWNjZXB0ZWRieXRoZXNlcnZlci50eHQ=
+
+# Expected:
+# - Status: 201 Created (if filename is acceptable) or 400 Bad Request (if too long)
+# - Note: Depends on implementation limits
+
+> {%
+    if (response.status === 201) {
+        client.log("Long filename accepted ✓");
+    } else if (response.status === 400) {
+        client.log("Long filename rejected correctly ✓");
+    }
+%}
+
+
+### Test 4.3: Upload with Special Characters in Filename
+POST {{uploadsUrl}}
+Tus-Resumable: 1.0.0
+Upload-Length: 100
+Upload-Metadata: filename dGVzdCUyMGZpbGUlMjB3aXRoJTIwc3BhY2VzLnR4dA==
+
+# Expected:
+# - Status: 201 Created
+# - Filename should be properly decoded
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("special_char_upload_id", uploadId);
+            client.log("Upload with special characters created: " + uploadId);
+        }
+    }
+%}
+
+
+### Clean up edge case uploads
+DELETE {{uploadsUrl}}/{{large_upload_id}}
+Tus-Resumable: 1.0.0
+
+
+DELETE {{uploadsUrl}}/{{special_char_upload_id}}
+Tus-Resumable: 1.0.0
+
+
+### ============================================
+### 5. SUMMARY
+### ============================================
+### This test suite covers:
+### 1. All TUS protocol error scenarios
+### 2. All CRUD API error scenarios
+### 3. Problem Details (RFC 7807) format validation
+### 4. Edge cases and boundary conditions
+### 5. Invalid input validation
+### 6. Missing header validation
+### 7. Invalid format validation
+### All tests verify:
+# - Correct HTTP status codes
+# - Problem Details response format (title, status, detail)
+# - Meaningful error messages
+# - Proper error handling and validation
+

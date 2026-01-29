@@ -1,0 +1,748 @@
+### CRUD API - Complete Test Suite
+### Run these tests to verify all CRUD API endpoints
+
+@baseUrl = http://localhost:8080
+@apiBase = {{baseUrl}}/api/v1/files
+
+### ============================================
+### PREREQUISITE: Upload a file first using TUS
+### ============================================
+
+### Upload a file using TUS protocol (run this first)
+POST http://localhost:8080/uploads
+Tus-Resumable: 1.0.0
+Upload-Length: 1024
+Upload-Metadata: filename dGVzdC1maWxlLnR4dA==
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("test_upload_id", uploadId);
+            client.log("Test Upload ID: " + uploadId);
+        }
+    }
+%}
+
+###
+
+### Upload chunks to complete the file
+PATCH http://localhost:8080/uploads/{{test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_small_1.bin
+
+###
+
+PATCH http://localhost:8080/uploads/{{test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 256
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_small_2.bin
+
+###
+
+PATCH http://localhost:8080/uploads/{{test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 512
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_small_3.bin
+
+###
+
+PATCH http://localhost:8080/uploads/{{test_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 768
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_small_4.bin
+
+###
+
+### Wait for merge to complete and verify upload status
+HEAD http://localhost:8080/uploads/{{test_upload_id}}
+Tus-Resumable: 1.0.0
+
+> {%
+    // Note: Merge happens asynchronously, check status
+    const offset = response.headers.valueOf("Upload-Offset");
+    const length = response.headers.valueOf("Upload-Length");
+    client.log("Upload status - Offset: " + offset + ", Length: " + length);
+    if (offset === length) {
+        client.log("Upload completed successfully ✓");
+    } else {
+        client.log("Warning: Upload may not be complete yet (offset: " + offset + ", length: " + length + ")");
+    }
+%}
+
+###
+
+### ============================================
+### 1. GET /api/v1/files - LIST FILES
+### ============================================
+
+### Test 1.1: GET - List All Files (Default Pagination)
+GET {{apiBase}}
+Accept: application/json
+
+### Expected:
+### - Status: 200 OK
+### - Response: Paginated list with content, page, size, totalElements, totalPages
+### - Verify: Only non-DELETED files are returned
+
+###
+
+### Test 1.2: GET - List Files with Custom Pagination
+GET {{apiBase}}?page=0&size=10
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.assert(body.currentPage === 0, "Page should be 0");
+        client.assert(body.pageSize === 10, "Size should be 10");
+        client.log("Total elements: " + body.totalElements);
+        client.log("Total pages: " + body.totalPages);
+    }
+%}
+
+###
+
+### Test 1.3: GET - List Files with Status Filter (COMPLETED)
+GET {{apiBase}}?status=COMPLETED
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.log("Found " + body.totalElements + " completed files");
+        // Verify all files have status COMPLETED
+        if (body.content && body.content.length > 0) {
+            body.content.forEach(file => {
+                client.assert(file.status === "COMPLETED", "All files should be COMPLETED");
+            });
+        }
+    }
+%}
+
+###
+
+### Test 1.4: GET - List Files with Status Filter (UPLOADING)
+GET {{apiBase}}?status=UPLOADING
+Accept: application/json
+
+###
+
+### Test 1.5: GET - List Files with Content Type Filter
+GET {{apiBase}}?contentType=text/plain
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.log("Found " + body.totalElements + " text/plain files");
+        // Verify all files have matching content type
+        if (body.content && body.content.length > 0) {
+            body.content.forEach(file => {
+                client.assert(file.contentType === "text/plain", "All files should be text/plain");
+            });
+        }
+    }
+%}
+
+###
+
+### Test 1.6: GET - List Files with Multiple Filters
+GET {{apiBase}}?status=COMPLETED&contentType=text/plain&sort=filename,asc
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.log("Filtered results: " + body.totalElements + " files");
+    }
+%}
+
+###
+
+### Test 1.7: GET - List Files Sorted by CreatedAt (Descending)
+GET {{apiBase}}?sort=createdAt,desc
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.log("Sorted by createdAt (desc): " + body.totalElements + " files");
+        // Verify sorting (newest first)
+        if (body.content && body.content.length > 1) {
+            const first = new Date(body.content[0].createdAt);
+            const second = new Date(body.content[1].createdAt);
+            client.assert(first >= second, "Files should be sorted by createdAt descending");
+        }
+    }
+%}
+
+###
+
+### Test 1.8: GET - List Files Sorted by Filename (Ascending)
+GET {{apiBase}}?sort=filename,asc
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.log("Sorted by filename (asc): " + body.totalElements + " files");
+        // Verify sorting
+        if (body.content && body.content.length > 1) {
+            const first = body.content[0].filename.toLowerCase();
+            const second = body.content[1].filename.toLowerCase();
+            client.assert(first <= second, "Files should be sorted by filename ascending");
+        }
+    }
+%}
+
+###
+
+### Test 1.9: GET - List Files Sorted by Size (Descending)
+GET {{apiBase}}?sort=size,desc
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.log("Sorted by size (desc): " + body.totalElements + " files");
+        // Verify sorting (largest first)
+        if (body.content && body.content.length > 1) {
+            client.assert(body.content[0].size >= body.content[1].size, "Files should be sorted by size descending");
+        }
+    }
+%}
+
+###
+
+### Test 1.10: GET - Test Pagination (Page 0)
+GET {{apiBase}}?page=0&size=5
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.assert(body.currentPage === 0, "Page should be 0");
+        client.assert(body.pageSize === 5, "Size should be 5");
+        client.assert(body.content.length <= 5, "Content should have at most 5 items");
+    }
+%}
+
+###
+
+### Test 1.11: GET - Test Pagination (Page 1)
+GET {{apiBase}}?page=1&size=5
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        client.assert(body.currentPage === 1, "Page should be 1");
+        client.log("Page 1 has " + body.content.length + " items");
+    }
+%}
+
+###
+
+### ============================================
+### 2. GET /api/v1/files/{id} - GET FILE METADATA
+### ============================================
+
+### Test 2.1: GET - Get File by ID
+GET {{apiBase}}/{{test_upload_id}}
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const file = response.body;
+        client.log("File ID: " + file.id);
+        client.log("Filename: " + file.filename);
+        client.log("Status: " + file.status);
+        client.log("Size: " + file.size);
+        client.assert(file.id === client.global.get("test_upload_id"), "ID should match");
+        // Note: Status might be UPLOADING if merge is still in progress
+        if (file.status === "COMPLETED") {
+            client.assert(file.checksum !== null && file.checksum !== undefined, "Checksum should be present");
+            client.log("File is completed ✓");
+        } else {
+            client.log("File status: " + file.status + " (may still be merging)");
+        }
+    }
+%}
+
+### Expected:
+### - Status: 200 OK
+### - Response: Complete file metadata
+### - Verify: All fields are present (id, filename, contentType, size, status, timestamps, checksum, etc.)
+
+###
+
+### Test 2.2: GET - Get File with All Metadata Fields
+GET {{apiBase}}/{{test_upload_id}}
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const file = response.body;
+        // Verify all expected fields are present
+        client.assert(file.id !== null, "ID should be present");
+        client.assert(file.filename !== null, "Filename should be present");
+        client.assert(file.size !== null, "Size should be present");
+        client.assert(file.status !== null, "Status should be present");
+        client.assert(file.createdAt !== null, "CreatedAt should be present");
+        client.assert(file.updatedAt !== null, "UpdatedAt should be present");
+        // completedAt, checksum, and mergeMode are only present when file is COMPLETED
+        if (file.status === "COMPLETED") {
+            client.assert(file.completedAt !== null, "CompletedAt should be present");
+            client.assert(file.checksum !== null, "Checksum should be present");
+            client.assert(file.mergeMode !== null, "MergeMode should be present");
+            client.log("All metadata fields are present ✓");
+        } else {
+            client.log("File is not yet completed (status: " + file.status + ")");
+        }
+    }
+%}
+
+###
+
+### ============================================
+### 3. PATCH /api/v1/files/{id} - UPDATE FILE METADATA
+### ============================================
+
+### Test 3.1: PATCH - Update Filename
+PATCH {{apiBase}}/{{test_upload_id}}
+Content-Type: application/json
+
+{
+  "filename": "updated-filename.txt"
+}
+
+> {%
+    if (response.status === 200) {
+        const file = response.body;
+        client.log("Updated filename: " + file.filename);
+        client.assert(file.filename === "updated-filename.txt", "Filename should be updated");
+        client.log("Filename updated successfully ✓");
+    }
+%}
+
+### Expected:
+### - Status: 200 OK
+### - Response: Updated file metadata
+### - Verify: Filename is updated, updatedAt timestamp is changed
+
+###
+
+### Test 3.2: PATCH - Update Content Type
+PATCH {{apiBase}}/{{test_upload_id}}
+Content-Type: application/json
+
+{
+  "contentType": "text/plain"
+}
+
+> {%
+    if (response.status === 200) {
+        const file = response.body;
+        client.log("Updated content type: " + file.contentType);
+        client.assert(file.contentType === "text/plain", "Content type should be updated");
+        client.log("Content type updated successfully ✓");
+    }
+%}
+
+###
+
+### Test 3.3: PATCH - Update Multiple Fields
+PATCH {{apiBase}}/{{test_upload_id}}
+Content-Type: application/json
+
+{
+  "filename": "multi-update.txt",
+  "contentType": "text/plain"
+}
+
+> {%
+    if (response.status === 200) {
+        const file = response.body;
+        client.assert(file.filename === "multi-update.txt", "Filename should be updated");
+        client.assert(file.contentType === "text/plain", "Content type should be updated");
+        client.log("Multiple fields updated successfully ✓");
+    }
+%}
+
+###
+
+### Test 3.4: PATCH - Update Only Filename (Partial Update)
+PATCH {{apiBase}}/{{test_upload_id}}
+Content-Type: application/json
+
+{
+  "filename": "partial-update.txt"
+}
+
+> {%
+    if (response.status === 200) {
+        const file = response.body;
+        client.assert(file.filename === "partial-update.txt", "Filename should be updated");
+        // Content type should remain unchanged
+        client.log("Partial update successful ✓");
+    }
+%}
+
+###
+
+### Test 3.5: GET - Verify Update Persisted
+GET {{apiBase}}/{{test_upload_id}}
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const file = response.body;
+        client.log("Verified filename: " + file.filename);
+        client.assert(file.filename === "partial-update.txt", "Update should be persisted");
+    }
+%}
+
+###
+
+### ============================================
+### 4. GET /api/v1/files/{id}/download - DOWNLOAD FILE
+### ============================================
+
+### Test 4.1: GET - Download Completed File
+GET {{apiBase}}/{{test_upload_id}}/download
+Accept: application/octet-stream
+
+> {%
+    if (response.status === 200) {
+        const contentType = response.headers.valueOf("Content-Type");
+        const contentDisposition = response.headers.valueOf("Content-Disposition");
+        const contentLength = response.headers.valueOf("Content-Length");
+        client.log("Content-Type: " + contentType);
+        client.log("Content-Disposition: " + contentDisposition);
+        client.log("Content-Length: " + contentLength);
+        client.assert(contentType !== null, "Content-Type should be present");
+        client.assert(contentDisposition !== null, "Content-Disposition should be present");
+        client.assert(contentDisposition.includes("filename"), "Content-Disposition should include filename");
+        client.log("File download successful ✓");
+    }
+%}
+
+### Expected:
+### - Status: 200 OK
+### - Headers: Content-Type, Content-Disposition, Content-Length
+### - Body: Binary file content
+### - Verify: File content matches original upload
+
+###
+
+### Test 4.2: GET - Download and Verify File Content
+GET {{apiBase}}/{{test_upload_id}}/download
+Accept: application/octet-stream
+
+> {%
+    if (response.status === 200) {
+        const contentLength = parseInt(response.headers.valueOf("Content-Length"));
+        client.assert(contentLength === 1024, "Content length should be 1024 bytes");
+        client.log("File content length verified: " + contentLength + " bytes ✓");
+    }
+%}
+
+###
+
+### ============================================
+### 5. DELETE /api/v1/files/{id} - DELETE FILE
+### ============================================
+
+### Test 5.1: DELETE - Delete File
+DELETE {{apiBase}}/{{test_upload_id}}
+Accept: application/json
+
+### Expected:
+### - Status: 204 No Content
+### - Verify: File deleted from database
+### - Verify: File deleted from MinIO
+
+###
+
+### Test 5.2: GET - Verify Deletion (Should return 404)
+### Expected:
+### - Status: 404 Not Found
+### - Response: Problem Details
+GET {{apiBase}}/{{test_upload_id}}
+Accept: application/json
+
+> {%
+    client.assert(response.status === 404, "Should return 404 after deletion");
+    client.log("File deletion verified ✓");
+%}
+
+###
+
+### Test 5.3: GET - Verify File Not in List
+GET {{apiBase}}?status=COMPLETED
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        const deletedFile = body.content.find(file => file.id === client.global.get("test_upload_id"));
+        client.assert(deletedFile === undefined, "Deleted file should not appear in list");
+        client.log("Deleted file verified to be removed from list ✓");
+    }
+%}
+
+###
+
+### ============================================
+### 6. ERROR HANDLING TESTS
+### ============================================
+
+### Test 6.1: GET - File Not Found
+### Expected:
+### - Status: 404 Not Found
+### - Response: Problem Details (RFC 7807)
+GET {{apiBase}}/00000000-0000-0000-0000-000000000000
+Accept: application/json
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent file");
+    if (response.body) {
+        client.assert(response.body.title !== null, "Problem Details should include title");
+        client.assert(response.body.status === 404, "Problem Details status should be 404");
+        client.log("Error handling verified ✓");
+    }
+%}
+
+###
+
+### Test 6.2: PATCH - File Not Found
+### Expected:
+### - Status: 404 Not Found
+PATCH {{apiBase}}/00000000-0000-0000-0000-000000000000
+Content-Type: application/json
+
+{
+  "filename": "test.txt"
+}
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent file");
+%}
+
+###
+
+### Test 6.3: DELETE - File Not Found
+### Expected:
+### - Status: 404 Not Found
+DELETE {{apiBase}}/00000000-0000-0000-0000-000000000000
+Accept: application/json
+
+> {%
+    client.assert(response.status === 404, "Should return 404 for non-existent file");
+%}
+
+###
+
+### Test 6.4: GET - Download Incomplete File
+### First, create an incomplete upload
+POST http://localhost:8080/uploads
+Tus-Resumable: 1.0.0
+Upload-Length: 1000
+Upload-Metadata: filename aW5jb21wbGV0ZS50eHQ=
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("incomplete_upload_id", uploadId);
+        }
+    }
+%}
+
+###
+
+### Upload only partial data
+PATCH http://localhost:8080/uploads/{{incomplete_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_partial.bin
+
+###
+
+### Try to download incomplete file
+### Expected:
+### - Status: 400 Bad Request
+### - Response: Problem Details indicating upload not complete
+GET {{apiBase}}/{{incomplete_upload_id}}/download
+Accept: application/octet-stream
+
+> {%
+    client.assert(response.status === 400, "Should return 400 for incomplete upload");
+    client.log("Incomplete file download error handled correctly ✓");
+%}
+
+###
+
+### Clean up incomplete upload
+DELETE http://localhost:8080/uploads/{{incomplete_upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### ============================================
+### 7. INTEGRATION TESTS
+### ============================================
+
+### Test 7.1: Complete CRUD Workflow
+### Step 1: Upload file using TUS
+POST http://localhost:8080/uploads
+Tus-Resumable: 1.0.0
+Upload-Length: 500
+Upload-Metadata: filename aW50ZWdyYXRpb24tdGVzdC50eHQ=
+
+> {%
+    if (response.status === 201) {
+        const location = response.headers.valueOf("Location");
+        if (location) {
+            const uploadId = location.split("/").pop();
+            client.global.set("integration_upload_id", uploadId);
+        }
+    }
+%}
+
+###
+
+### Step 2: Upload chunks to complete
+PATCH http://localhost:8080/uploads/{{integration_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_integration1.bin
+
+###
+
+PATCH http://localhost:8080/uploads/{{integration_upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 250
+Content-Type: application/offset+octet-stream
+
+< ./test-chunks/chunk_integration2.bin
+
+###
+
+### Step 3: Wait for merge to complete
+HEAD http://localhost:8080/uploads/{{integration_upload_id}}
+Tus-Resumable: 1.0.0
+
+> {%
+    // Note: Merge happens asynchronously, check status
+    const offset = response.headers.valueOf("Upload-Offset");
+    const length = response.headers.valueOf("Upload-Length");
+    client.log("Integration upload status - Offset: " + offset + ", Length: " + length);
+%}
+
+###
+
+### Step 4: List files (should include new upload)
+GET {{apiBase}}?status=COMPLETED
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const body = response.body;
+        const file = body.content.find(f => f.id === client.global.get("integration_upload_id"));
+        if (file) {
+            client.log("File appears in list ✓");
+        } else {
+            client.log("File not yet in list - may still be merging");
+        }
+    }
+%}
+
+###
+
+### Step 5: Get file metadata
+GET {{apiBase}}/{{integration_upload_id}}
+Accept: application/json
+
+> {%
+    if (response.status === 200) {
+        const file = response.body;
+        client.log("File status: " + file.status);
+        if (file.status === "COMPLETED") {
+            client.log("File metadata retrieved ✓");
+        } else {
+            client.log("File not yet completed - status: " + file.status);
+        }
+    }
+%}
+
+###
+
+### Step 6: Update file metadata
+PATCH {{apiBase}}/{{integration_upload_id}}
+Content-Type: application/json
+
+{
+  "filename": "integration-updated.txt"
+}
+
+> {%
+    if (response.status === 200) {
+        client.log("File metadata updated ✓");
+    }
+%}
+
+###
+
+### Step 7: Download file
+GET {{apiBase}}/{{integration_upload_id}}/download
+Accept: application/octet-stream
+
+> {%
+    if (response.status === 200) {
+        client.log("File downloaded ✓");
+    }
+%}
+
+###
+
+### Step 8: Delete file
+DELETE {{apiBase}}/{{integration_upload_id}}
+Accept: application/json
+
+> {%
+    if (response.status === 204) {
+        client.log("File deleted ✓");
+    }
+%}
+
+###
+
+### Step 9: Verify deletion
+GET {{apiBase}}/{{integration_upload_id}}
+Accept: application/json
+
+> {%
+    client.assert(response.status === 404, "File should be deleted");
+    client.log("Integration test completed successfully ✓");
+%}
+
+###
+
+

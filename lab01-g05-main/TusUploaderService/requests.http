@@ -1,0 +1,170 @@
+### TUS Upload Server - HTTP Request Tests
+
+
+### 1. Check server health
+GET http://localhost:8080/health
+Accept: application/json
+
+###
+
+### 2. Get server status
+GET http://localhost:8080/status
+Accept: application/json
+
+###
+
+### 3. OPTIONS - Discover capabilities
+OPTIONS http://localhost:8080/uploads
+Tus-Resumable: 1.0.0
+
+###
+
+### 4. POST - Create new upload (10KB file)
+POST http://localhost:8080/uploads
+Tus-Resumable: 1.0.0
+Upload-Length: 10240
+Upload-Metadata: filename dGVzdC1maWxlLnR4dA==,filetype dGV4dC9wbGFpbg==
+
+> {%
+    client.global.set("upload_id", response.headers.valueOf("Location").split("/").pop());
+    client.log("Upload ID: " + client.global.get("upload_id"));
+%}
+
+###
+
+### 5. HEAD - Check upload status
+### Uses upload_id from previous POST request
+HEAD http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### 6. PATCH - Upload first chunk (512 bytes)
+### Uses upload_id from previous POST request
+PATCH http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+< ./test-data/chunk1.bin
+
+###
+
+### 7. PATCH - Upload second chunk (512 bytes)
+### Uses upload_id from previous POST request
+PATCH http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 512
+Content-Type: application/offset+octet-stream
+
+< ./test-data/chunk2.bin
+
+###
+
+### 8. HEAD - Verify progress after chunks
+HEAD http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### 9. DELETE - Terminate upload
+### Uses upload_id from previous POST request
+DELETE http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### 10. Test error handling - Missing required header
+POST http://localhost:8080/uploads
+Upload-Length: 1000
+
+###
+
+### 11. Test error handling - Unsupported version
+POST http://localhost:8080/uploads
+Tus-Resumable: 2.0.0
+Upload-Length: 1000
+
+###
+
+### 12. Test error handling - Invalid offset
+### Uses upload_id from previous POST request
+PATCH http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 9999
+Content-Type: application/offset+octet-stream
+
+Test data
+
+###
+
+### 13. Test error handling - Invalid content type
+### Uses upload_id from previous POST request
+PATCH http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/json
+
+{"data": "test"}
+
+###
+
+### Complete workflow test sequence
+### Run these in order:
+
+### Step 1: Create upload
+POST http://localhost:8080/uploads
+Tus-Resumable: 1.0.0
+Upload-Length: 100
+Upload-Metadata: filename dGVzdC50eHQ=
+
+> {%
+    client.global.set("upload_id", response.headers.valueOf("Location").split("/").pop());
+    client.log("Upload ID: " + client.global.get("upload_id"));
+%}
+
+###
+
+### Step 2: Check initial status
+HEAD http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### Step 3: Upload chunk 1
+PATCH http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 0
+Content-Type: application/offset+octet-stream
+
+This is the first chunk of data for testing TUS protocol implementation.
+
+###
+
+### Step 4: Check progress
+HEAD http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### Step 5: Upload chunk 2 (complete the upload)
+PATCH http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+Upload-Offset: 67
+Content-Type: application/offset+octet-stream
+
+Final!
+
+###
+
+### Step 6: Verify completion
+HEAD http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+
+###
+
+### Step 7: Clean up
+DELETE http://localhost:8080/uploads/{{upload_id}}
+Tus-Resumable: 1.0.0
+
+###
